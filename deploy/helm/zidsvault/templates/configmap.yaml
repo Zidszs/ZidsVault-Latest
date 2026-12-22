@@ -1,0 +1,42 @@
+{{- if ne (lower (toString .Values.config.oidcEnabled)) "true" }}
+{{- fail "config.oidcEnabled must be true. Management is SSO-only; there is no local admin token." }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "zidsvault.configMapName" . }}
+  labels:
+    {{- include "zidsvault.labels" . | nindent 4 }}
+data:
+  STORAGE_BACKEND: {{ .Values.config.storageBackend | quote }}
+  MCP_SCOPE_MAX_DEPTH: {{ .Values.config.mcpScopeMaxDepth | quote }}
+  MCP_KEY_RATE_PER_MIN: {{ .Values.config.mcpKeyRatePerMin | quote }}
+  MCP_KEY_MAX_CONCURRENCY: {{ .Values.config.mcpKeyMaxConcurrency | quote }}
+  MCP_ALLOWED_HOSTS: {{ .Values.config.mcpAllowedHosts | quote }}
+  MCP_HOST: "0.0.0.0"
+  MCP_PORT: {{ .Values.mcpService.port | quote }}
+  MCP_TRANSPORT: "http"
+  MCP_ALLOW_UNAUTHENTICATED: "false"
+  RAG_MEMORY_VAULT_DIR: /vault
+  ADMIN_HOST: "0.0.0.0"
+  ADMIN_PORT: {{ .Values.adminService.port | quote }}
+  ADMIN_PUBLIC_URL: {{ .Values.config.adminPublicUrl | quote }}
+  ADMIN_PUBLIC_DOMAIN: {{ .Values.config.adminPublicDomain | quote }}
+  ADMIN_ALLOWED_HOSTS: {{ .Values.config.adminAllowedHosts | quote }}
+  ADMIN_INIT_RUNTIME: "true"
+  MCP_HEALTH_URL: {{ printf "http://%s-mcp:%v/readyz" (include "zidsvault.fullname" .) .Values.mcpService.port | quote }}
+  RAG_PUBLIC_HEALTH_URL: "http://127.0.0.1:9/healthz"
+  MCP_WRITE_TOKENS_FILE: /data/write/write-tokens.json
+  MCP_WRITE_KILL_FILE: /data/write/write-kill.json
+  GATE_TOKENS_FILE: /public-tokens/public-tokens.json
+  GATE_ALLOWED_FILE: /public-state/allowed.json
+  OIDC_ENABLED: {{ .Values.config.oidcEnabled | quote }}
+  OIDC_ISSUER: {{ .Values.config.oidcIssuer | quote }}
+  OIDC_AUDIENCE: {{ .Values.config.oidcAudience | quote }}
+  OIDC_CLIENT_ID: {{ .Values.config.oidcClientId | quote }}
+  OIDC_MCP_AUDIENCE: {{ .Values.config.oidcMcpAudience | quote }}
+  OIDC_JWKS_URL: {{ .Values.config.oidcJwksUrl | quote }}
+  OIDC_AUTHORIZE_URL: {{ .Values.config.oidcAuthorizeUrl | quote }}
+  OIDC_TOKEN_URL: {{ .Values.config.oidcTokenUrl | quote }}
+  OIDC_ROLE_CLAIM: {{ .Values.config.oidcRoleClaim | quote }}
+  OIDC_SCOPE_CLAIM: {{ .Values.config.oidcScopeClaim | quote }}

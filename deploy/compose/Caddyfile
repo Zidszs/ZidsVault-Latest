@@ -1,0 +1,65 @@
+# Production reverse proxy. Replace example.local hosts before a public deploy.
+# Default TLS is ACME HTTPS. For a lab without public DNS, uncomment `tls internal`.
+{
+	servers {
+		timeouts {
+			read_header 10s
+		}
+	}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()"
+		X-Permitted-Cross-Domain-Policies "none"
+		-Server
+	}
+}
+
+{$VAULT_PUBLIC_HOST:vault.example.local} {
+	# tls internal
+	import security_headers
+	request_body {
+		max_size 2MB
+	}
+	reverse_proxy zidsvault-admin:8091 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 30s
+		}
+	}
+}
+
+{$MCP_PUBLIC_HOST:mcp.example.local} {
+	# tls internal
+	import security_headers
+	request_body {
+		max_size 2MB
+	}
+	reverse_proxy zidsvault:8090 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		# Keep SSE/streamable HTTP open. Do not set a short read timeout.
+		flush_interval -1
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 30s
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}
+
+http://{$VAULT_PUBLIC_HOST:vault.example.local} {
+	redir https://{host}{uri} permanent
+}
+
+http://{$MCP_PUBLIC_HOST:mcp.example.local} {
+	redir https://{host}{uri} permanent
+}

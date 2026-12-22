@@ -1,0 +1,135 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install lint tools
+        run: pip install ruff
+      - name: Ruff
+        run: ruff check server.py write_auth.py storage.py admin.py db.py postgres_store.py migrate.py vault_io.py api_keys.py oidc_auth.py telemetry.py scripts/usability_bench.py mcp-rag-public/gate/gate.py tests
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package and test deps
+        run: pip install ".[dev]"
+      - name: Pytest
+        run: pytest -q
+
+  test-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: zidsvault
+          POSTGRES_PASSWORD: zidsvault
+          POSTGRES_DB: zidsvault
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zidsvault -d zidsvault"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://zidsvault:zidsvault@localhost:5432/zidsvault
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package and test deps
+        run: pip install ".[dev]"
+      - name: Pytest Postgres
+        run: pytest -q tests/test_postgres.py tests/test_lote3_postgres.py tests/test_lote5_postgres.py
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build main image
+        run: |
+          mkdir -p vault/Dominios/ci-leak-test
+          printf '%s\n' 'ci-leak-sentinel' > vault/Dominios/ci-leak-test/secret.md
+          docker build -t zidsvault-mcp-rag-memory:ci .
+          if docker run --rm --entrypoint python zidsvault-mcp-rag-memory:ci -c "from pathlib import Path; raise SystemExit(0 if Path('/vault/Dominios/ci-leak-test/secret.md').exists() else 1)"; then
+            echo "vault leak: ci-leak-test/secret.md was copied into the image"
+            rm -rf vault/Dominios/ci-leak-test
+            exit 1
+          fi
+          docker run --rm --entrypoint python zidsvault-mcp-rag-memory:ci -c "from pathlib import Path; required = [Path('/vault/00 - Index.md'), Path('/vault/AGENT_REA_MODE.md'), Path('/vault/Templates/Nota de Conhecimento.md'), Path('/vault/Dominios/_template/DOMAIN.md')]; missing = [str(p) for p in required if not p.is_file()]; raise SystemExit('missing skeleton: ' + ', '.join(missing) if missing else 0)"
+          rm -rf vault/Dominios/ci-leak-test
+      - name: Remove leak sentinel
+        if: always()
+        run: rm -rf vault/Dominios/ci-leak-test
+      - name: Build public image
+        run: docker build -t zidsvault-mcp-rag-public:ci -f mcp-rag-public/Dockerfile .
+      - name: Local compose config
+        run: docker compose -f compose.yaml config
+      - name: Production compose config
+        run: docker compose -f deploy/compose/compose.prod.yaml --env-file deploy/compose/.env.prod.example config
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: Helm lint
+        run: helm lint deploy/helm/zidsvault
+      - name: Helm template
+        run: helm template zidsvault deploy/helm/zidsvault
+      - name: Helm template production example
+        run: helm template zidsvault deploy/helm/zidsvault -f deploy/helm/zidsvault/values-prod.example.yaml
+      - name: Helm OIDC disabled fails closed
+        run: |
+          if helm template zidsvault deploy/helm/zidsvault --set config.oidcEnabled=false; then
+            echo "config.oidcEnabled=false must fail; management is SSO-only"
+            exit 1
+          fi
+      - name: Helm ingress without TLS fails closed
+        run: |
+          if helm template zidsvault deploy/helm/zidsvault --set ingress.enabled=true; then
+            echo "ingress.enabled without tls must fail unless ingress.allowInsecure=true"
+            exit 1
+          fi
+      - name: Helm NetworkPolicy with OIDC and empty IdP CIDRs fails closed
+        run: |
+          if helm template zidsvault deploy/helm/zidsvault \
+            --set networkPolicy.enabled=true \
+            --set networkPolicy.ingressNamespace=ingress-nginx \
+            --set config.oidcEnabled=true \
+            --set-json 'networkPolicy.idpCidrs=[]'; then
+            echo "networkPolicy.enabled with OIDC requires idpCidrs"
+            exit 1
+          fi
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive deploy/terraform
+      - name: Terraform validate module example
+        working-directory: deploy/terraform/examples/basic
+        run: |
+          terraform init -backend=false
+          terraform validate

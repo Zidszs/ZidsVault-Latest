@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-rag-memory"
+version = "1.7.0"
+description = "Multi-scope isolated MCP server for an Obsidian Markdown vault"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.12.0,<2.0.0",
+    "starlette>=0.46.0",
+    "uvicorn>=0.34.0",
+    "pydantic>=2.10.0",
+    "httpx>=0.28.0",
+    "psycopg[binary]>=3.1.0",
+    "PyJWT[crypto]>=2.8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.25.0",
+    "ruff>=0.8.0",
+    "cryptography>=42.0.0",
+]
+
+[project.scripts]
+mcp-rag-memory = "server:main"
+zidsvault-admin = "admin:main"
+zidsvault-migrate = "migrate:main"
+zidsvault-import = "vault_io:import_main"
+zidsvault-export = "vault_io:export_main"
+
+[tool.setuptools]
+py-modules = [
+    "server",
+    "write_auth",
+    "admin",
+    "storage",
+    "db",
+    "postgres_store",
+    "migrate",
+    "vault_io",
+    "api_keys",
+    "oidc_auth",
+    "telemetry",
+]
+packages = ["migrations"]
+
+[tool.setuptools.package-data]
+migrations = ["*.sql"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]

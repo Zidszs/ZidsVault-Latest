@@ -1,0 +1,123 @@
+# Non-sensitive defaults. Put DSN, client secrets and tokens in existingSecret.
+replicaCount: 1
+
+admin:
+  enabled: true
+  replicaCount: 1
+
+image:
+  repository: zidsvault-mcp-rag-memory
+  tag: "1.7.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+mcpService:
+  type: ClusterIP
+  port: 8090
+
+adminService:
+  type: ClusterIP
+  port: 8091
+
+resources:
+  mcp:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  admin:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  migrate:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+# Credentials and DSN live only in this Secret. Never put them in values.yaml.
+existingSecret: zidsvault-secrets
+secretKeys:
+  databaseUrl: database-url
+  databaseUrlMigrate: database-url-migrate
+  oidcClientSecret: oidc-client-secret
+  mcpDomainTokensJson: mcp-domain-tokens-json
+  mcpAuthToken: mcp-auth-token
+
+config:
+  storageBackend: postgres
+  mcpScopeMaxDepth: "3"
+  mcpKeyRatePerMin: "60"
+  mcpKeyMaxConcurrency: "8"
+  mcpAllowedHosts: "mcp.example.local,localhost,127.0.0.1"
+  adminPublicUrl: "https://vault.example.local"
+  adminPublicDomain: "vault.example.local"
+  adminAllowedHosts: "vault.example.local"
+  oidcEnabled: "true"
+  oidcIssuer: ""
+  oidcAudience: "zidsvault-admin"
+  oidcClientId: "zidsvault-admin"
+  oidcMcpAudience: "zidsvault-mcp"
+  oidcJwksUrl: ""
+  oidcAuthorizeUrl: ""
+  oidcTokenUrl: ""
+  oidcRoleClaim: "role"
+  oidcScopeClaim: "scopes"
+
+migrate:
+  enabled: true
+  hook: true
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  tls: []
+  allowInsecure: false
+  hosts:
+    vault: vault.example.local
+    mcp: mcp.example.local
+
+networkPolicy:
+  enabled: false
+  ingressNamespace: ""
+  dnsNamespace: kube-system
+  postgresCidrs: []
+  postgresPort: 5432
+  postgresNamespace: ""
+  postgresPodSelector: {}
+  idpCidrs: []
+  idpPorts:
+    - 443

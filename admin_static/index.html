@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZidsVault — Gestão</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topo">
+    <div>
+      <p class="marca">ZidsVault</p>
+      <h1>Gestão do esqueleto</h1>
+    </div>
+    <div class="topo-meta">
+      <p id="url-publica">URL pública: —</p>
+      <p id="bind-info">Bind: —</p>
+      <button type="button" id="btn-atualizar">Atualizar</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="aviso" id="aviso-rede" hidden>
+      Fora do loopback a gestão exige OIDC/SSO. Sem login, o bind precisa ser 127.0.0.1, ::1 ou localhost. Atrás de HTTPS, defina ADMIN_PUBLIC_URL com https://.
+    </section>
+    <p class="flash" id="flash" hidden></p>
+
+    <section>
+      <h2>Status</h2>
+      <div class="cards" id="cards-status"></div>
+    </section>
+
+    <section>
+      <h2>Uso e desempenho</h2>
+      <p class="ajuda">Métricas das chamadas MCP. Tokens, Bearer e caminhos internos não entram neste painel.</p>
+      <div class="cards" id="cards-metricas"></div>
+      <h3 class="sub">Domínios mais usados</h3>
+      <div id="ranking-dominios" class="tabela-wrap"></div>
+      <h3 class="sub">Atividade recente</h3>
+      <div id="atividade-recente" class="tabela-wrap"></div>
+    </section>
+
+    <section>
+      <h2>Domínios</h2>
+      <p class="ajuda">A pasta <code>_template</code> não conta como domínio. Criar copia o modelo e preenche <code>{{domain}}</code>.</p>
+      <form id="form-dominio" class="linha">
+        <label>
+          Nome
+          <input name="name" id="nome-dominio" maxlength="128" pattern="[A-Za-z0-9_\-]+(\.[A-Za-z0-9_\-]+)*" required placeholder="ex.: notas ou setor.projeto">
+        </label>
+        <button type="submit">Criar a partir de _template</button>
+      </form>
+      <div id="lista-dominios" class="tabela-wrap"></div>
+      <article id="detalhe-dominio" class="detalhe" hidden></article>
+    </section>
+
+    <section>
+      <h2>Chaves por grupo de escopo</h2>
+      <p class="ajuda">A chave vale só nos escopos escolhidos. O Bearer aparece uma vez; o armazenamento guarda só o SHA-256. Rotacionar invalida o token anterior. Revogar bloqueia; remover apaga o registro.</p>
+      <form id="form-api-key" class="linha">
+        <label>
+          Nome
+          <input name="name" id="api-key-name" maxlength="80" placeholder="ex.: leitura-setor">
+        </label>
+        <label>
+          Escopos
+          <select name="scopes" id="api-key-scopes" multiple size="4" required></select>
+        </label>
+        <button type="submit">Emitir chave</button>
+      </form>
+      <pre class="bearer" id="api-key-bearer" hidden></pre>
+      <div id="lista-api-keys" class="tabela-wrap"></div>
+    </section>
+
+    <section>
+      <h2>Escrita MCP</h2>
+      <p class="ajuda" id="ajuda-escrita">Sem JSON válido ou com kill switch ligado, a escrita fica fechada. O Bearer aparece uma vez; o arquivo guarda só o SHA-256.</p>
+      <p class="aviso" id="aviso-escrita-postgres" hidden>Escrita MCP desligada: com STORAGE_BACKEND=postgres ela permanece fail-closed até existir um armazenamento de escrita compartilhado. Os controles locais de token e kill switch ficam inativos.</p>
+      <div class="linha">
+        <button type="button" id="btn-runtime">Criar JSON de runtime vazios</button>
+        <button type="button" id="btn-write-kill">Alternar kill switch de escrita</button>
+      </div>
+      <form id="form-write-token" class="linha">
+        <label>
+          Domínio
+          <select name="domain" id="write-domain" required></select>
+        </label>
+        <label>
+          Dias (máx. 30)
+          <input name="days" id="write-days" type="number" min="1" max="30" value="30">
+        </label>
+        <button type="submit">Emitir token de escrita</button>
+      </form>
+      <pre class="bearer" id="write-bearer" hidden></pre>
+      <div id="lista-write" class="tabela-wrap"></div>
+    </section>
+
+    <section>
+      <h2>Instância pública</h2>
+      <p class="ajuda">O gate sobe fail-closed. A allowlist e os tokens públicos ficam só no runtime, fora do git.</p>
+      <div class="linha">
+        <button type="button" id="btn-public-kill">Alternar kill switch público</button>
+      </div>
+      <form id="form-allowed" class="linha">
+        <label>
+          Publicar domínio
+          <select name="domain" id="allowed-domain" required></select>
+        </label>
+        <button type="submit">Incluir na allowlist</button>
+      </form>
+      <div id="lista-allowed" class="tabela-wrap"></div>
+      <form id="form-public-token" class="linha">
+        <label>
+          Domínios do token
+          <select name="domain" id="public-domain" required></select>
+        </label>
+        <label>
+          Dias (máx. 90)
+          <input name="days" id="public-days" type="number" min="1" max="90" value="90">
+        </label>
+        <button type="submit">Emitir token público</button>
+      </form>
+      <pre class="bearer" id="public-bearer" hidden></pre>
+      <div id="lista-public-tokens" class="tabela-wrap"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

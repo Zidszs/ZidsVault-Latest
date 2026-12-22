@@ -1,0 +1,87 @@
+.env
+.env.*
+!.env.example
+!.env.prod.example
+!deploy/compose/.env.prod.example
+*.pem
+*.key
+*.p12
+*.pfx
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.runtime/
+*.egg-info/
+dist/
+build/
+node_modules/
+*.log
+logs/
+workspaces/
+sandbox/
+data/write-versions/*
+!data/write-versions/.gitkeep
+data/write-versions/.locks/
+vault/.locks/
+data/write/*
+!data/write/.gitkeep
+data/keys/*
+!data/keys/.gitkeep
+data/metrics/*
+!data/metrics/.gitkeep
+mcp-rag-public/data/tokens/*
+!mcp-rag-public/data/tokens/.gitkeep
+mcp-rag-public/data/state/*
+!mcp-rag-public/data/state/.gitkeep
+vault/Dominios/*
+!vault/Dominios/_template/
+!vault/Dominios/_template/**
+mcp-rag-public/secrets/
+vault/.obsidian/graph.json
+vault/.obsidian/workspace.json
+vault/.obsidian/workspace-mobile.json
+vault/.obsidian/cache
+vault/.trash/
+vault/.lixeira/
+deploy/terraform/.terraform/
+deploy/terraform/**/.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+deploy/compose/certs/
+deploy/compose/secrets/
+
+# Local exports, backups, dumps, and root secrets
+vault-export/
+backup-*/
+*.dump
+dump.sql
+*.sqlite
+/secrets/
+terraform.tfvars
+
+# Obsidian plugin runtime data
+vault/.obsidian/plugins/*/data.json
+
+# Loose vault notes/files that are not the versioned skeleton or templates
+/vault/*
+!/vault/.obsidian/
+!/vault/00 - Index.md
+!/vault/AGENT_REA_MODE.md
+!/vault/Templates/
+!/vault/Dominios/
+/vault/Templates/*
+!/vault/Templates/Nota de Conhecimento.md
+/vault/**/*.md
+!/vault/00 - Index.md
+!/vault/AGENT_REA_MODE.md
+!/vault/Templates/Nota de Conhecimento.md
+!/vault/Dominios/_template/
+!/vault/Dominios/_template/**
+

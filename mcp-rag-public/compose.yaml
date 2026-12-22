@@ -1,0 +1,75 @@
+# Public read-only RAG behind the gate.
+name: zidsvault-rag-public
+
+services:
+  rag-public:
+    build:
+      context: ..
+      dockerfile: mcp-rag-public/Dockerfile
+    image: zidsvault-mcp-rag-public:1.7.0
+    container_name: zidsvault-rag-public
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    network_mode: "service:rag-public-gate"
+    command: ["uvicorn", "server:create_app", "--factory", "--host", "127.0.0.1", "--port", "8090", "--timeout-graceful-shutdown", "20"]
+    depends_on: [rag-public-gate]
+    environment:
+      RAG_MEMORY_VAULT_DIR: /vault
+      MCP_READ_ONLY: "true"
+      MCP_ALLOW_UNAUTHENTICATED: "true"
+      MCP_ALLOW_DEFAULT_ROUTE: "false"
+      MCP_ALLOWED_HOSTS: "127.0.0.1:8090"
+      MCP_DOMAIN_TOKENS_FILE: ""
+      MCP_DOMAIN_TOKENS_JSON: ""
+      MCP_AUTH_TOKEN: ""
+      MCP_DEFAULT_DOMAIN: ""
+    volumes:
+      - ../vault:/vault:ro
+
+  rag-public-gate:
+    build:
+      context: ..
+      dockerfile: mcp-rag-public/Dockerfile
+    image: zidsvault-mcp-rag-public:1.7.0
+    container_name: zidsvault-rag-public-gate
+    restart: unless-stopped
+    entrypoint: ["python", "/gate/gate.py"]
+    command: []
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    ports:
+      - "${RAG_PUBLIC_PUBLISH_HOST:-127.0.0.1}:${RAG_PUBLIC_PUBLISH_PORT:-18088}:8088"
+    environment:
+      GATE_TOKENS_FILE: /tokens/public-tokens.json
+      GATE_ALLOWED_FILE: /state/allowed.json
+      GATE_UPSTREAM: http://127.0.0.1:8090
+      GATE_UPSTREAM_HOST: 127.0.0.1:8090
+      GATE_MAX_DAYS: "90"
+      GATE_DENIED: "${GATE_DENIED:-_template}"
+      GATE_MAX_BODY: "65536"
+      GATE_MAX_RESP: "1048576"
+      GATE_TIMEOUT: "20"
+      GATE_RATE_PER_MIN: "30"
+      GATE_CONC_PER_TOKEN: "2"
+      GATE_CONC_GLOBAL: "8"
+      GATE_AUTHFAIL_PER_MIN: "60"
+      GATE_PORT: "8088"
+      PYTHONDONTWRITEBYTECODE: "1"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    volumes:
+      - ./data/tokens:/tokens:ro
+      - ./data/state:/state:ro
+      - ./gate:/gate:ro

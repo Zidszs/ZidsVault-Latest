@@ -1,0 +1,290 @@
+# Production compose. Localhost compose.yaml stays the default filesystem path.
+# Build context is the repository root. Internal ports stay unpublished.
+# First boot applies deploy/sql/roles.sql before migrate. Host psql is not required.
+name: zidsvault-prod
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zidsvault}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-zidsvault}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zidsvault} -d ${POSTGRES_DB:-zidsvault}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+  # Creates zidsvault_owner / zidsvault_app before migrate. Idempotent. No host psql.
+  zidsvault-roles:
+    image: postgres:16
+    restart: "no"
+    user: postgres
+    entrypoint: ["bash", "/apply-roles.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-zidsvault}
+      PGDATABASE: ${POSTGRES_DB:-zidsvault}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      ZIDSVAULT_OWNER_PASSWORD: ${ZIDSVAULT_OWNER_PASSWORD:?set ZIDSVAULT_OWNER_PASSWORD}
+      ZIDSVAULT_APP_PASSWORD: ${ZIDSVAULT_APP_PASSWORD:?set ZIDSVAULT_APP_PASSWORD}
+    volumes:
+      - ../sql/apply-roles.sh:/apply-roles.sh:ro
+      - ../sql/roles.sql:/roles.sql:ro
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+      - /var/lib/postgresql/data:size=16m,mode=1777
+    networks:
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  zidsvault-migrate:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: zidsvault-mcp-rag-memory:1.7.0
+    restart: "no"
+    command: ["zidsvault-migrate"]
+    environment:
+      STORAGE_BACKEND: postgres
+      # DDL role. Distinct from the runtime DATABASE_URL.
+      DATABASE_URL: ${DATABASE_URL_MIGRATE:-}
+      DATABASE_URL_FILE: ${DATABASE_URL_MIGRATE_FILE:-}
+    # Uncomment when DATABASE_URL_MIGRATE_FILE points at this secret.
+    # secrets:
+    #   - database_url_migrate
+    networks:
+      - internal
+    depends_on:
+      zidsvault-roles:
+        condition: service_completed_successfully
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+
+  # Re-applies table/sequence grants after migrate creates objects.
+  zidsvault-grants:
+    image: postgres:16
+    restart: "no"
+    user: postgres
+    entrypoint: ["bash", "/apply-roles.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-zidsvault}
+      PGDATABASE: ${POSTGRES_DB:-zidsvault}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      ZIDSVAULT_OWNER_PASSWORD: ${ZIDSVAULT_OWNER_PASSWORD:?set ZIDSVAULT_OWNER_PASSWORD}
+      ZIDSVAULT_APP_PASSWORD: ${ZIDSVAULT_APP_PASSWORD:?set ZIDSVAULT_APP_PASSWORD}
+    volumes:
+      - ../sql/apply-roles.sh:/apply-roles.sh:ro
+      - ../sql/roles.sql:/roles.sql:ro
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+      - /var/lib/postgresql/data:size=16m,mode=1777
+    networks:
+      - internal
+    depends_on:
+      zidsvault-migrate:
+        condition: service_completed_successfully
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  zidsvault:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: zidsvault-mcp-rag-memory:1.7.0
+    restart: unless-stopped
+    environment:
+      RAG_MEMORY_VAULT_DIR: /vault
+      MCP_HOST: "0.0.0.0"
+      MCP_PORT: "8090"
+      MCP_TRANSPORT: http
+      STORAGE_BACKEND: postgres
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_URL_FILE: ${DATABASE_URL_FILE:-}
+      MCP_SCOPE_MAX_DEPTH: ${MCP_SCOPE_MAX_DEPTH:-3}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-mcp.example.local}
+      MCP_DOMAIN_TOKENS_JSON: ${MCP_DOMAIN_TOKENS_JSON:-}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_ALLOW_UNAUTHENTICATED: "false"
+      MCP_KEY_RATE_PER_MIN: ${MCP_KEY_RATE_PER_MIN:-60}
+      MCP_KEY_MAX_CONCURRENCY: ${MCP_KEY_MAX_CONCURRENCY:-8}
+      OIDC_ENABLED: "true"
+      OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-zidsvault-admin}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-zidsvault-admin}
+      OIDC_MCP_AUDIENCE: ${OIDC_MCP_AUDIENCE:?set OIDC_MCP_AUDIENCE distinct from OIDC_AUDIENCE}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      OIDC_ROLE_CLAIM: ${OIDC_ROLE_CLAIM:-role}
+      OIDC_SCOPE_CLAIM: ${OIDC_SCOPE_CLAIM:-scopes}
+    # Uncomment when DATABASE_URL_FILE points at this secret.
+    # secrets:
+    #   - database_url
+    networks:
+      - internal
+      - egress
+    depends_on:
+      zidsvault-grants:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/readyz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    mem_limit: 512m
+
+  zidsvault-admin:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: zidsvault-mcp-rag-memory:1.7.0
+    restart: unless-stopped
+    command: ["python", "admin.py"]
+    environment:
+      RAG_MEMORY_VAULT_DIR: /vault
+      ADMIN_HOST: "0.0.0.0"
+      ADMIN_PORT: "8091"
+      ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:-https://vault.example.local}
+      ADMIN_PUBLIC_DOMAIN: ${ADMIN_PUBLIC_DOMAIN:-vault.example.local}
+      ADMIN_ALLOWED_HOSTS: ${ADMIN_ALLOWED_HOSTS:-vault.example.local}
+      # Production management is SSO-only. OIDC stays on; there is no local token.
+      ADMIN_INIT_RUNTIME: "true"
+      MCP_HEALTH_URL: http://zidsvault:8090/readyz
+      RAG_PUBLIC_HEALTH_URL: ${RAG_PUBLIC_HEALTH_URL:-http://127.0.0.1:9/healthz}
+      GATE_TOKENS_FILE: /public-tokens/public-tokens.json
+      GATE_ALLOWED_FILE: /public-state/allowed.json
+      STORAGE_BACKEND: postgres
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_URL_FILE: ${DATABASE_URL_FILE:-}
+      MCP_SCOPE_MAX_DEPTH: ${MCP_SCOPE_MAX_DEPTH:-3}
+      OIDC_ENABLED: "true"
+      OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-zidsvault-admin}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-zidsvault-admin}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_CLIENT_SECRET_FILE: ${OIDC_CLIENT_SECRET_FILE:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      OIDC_AUTHORIZE_URL: ${OIDC_AUTHORIZE_URL:-}
+      OIDC_TOKEN_URL: ${OIDC_TOKEN_URL:-}
+      OIDC_ROLE_CLAIM: ${OIDC_ROLE_CLAIM:-role}
+      OIDC_SCOPE_CLAIM: ${OIDC_SCOPE_CLAIM:-scopes}
+    volumes:
+      - public-tokens:/public-tokens
+      - public-state:/public-state
+    # Uncomment when DATABASE_URL_FILE / OIDC_CLIENT_SECRET_FILE point at these secrets.
+    # secrets:
+    #   - database_url
+    #   - oidc_client_secret
+    networks:
+      - internal
+      - egress
+    depends_on:
+      zidsvault-grants:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    mem_limit: 256m
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "${PROXY_PUBLISH_HOST:-0.0.0.0}:${PROXY_HTTP_PORT:-80}:80"
+      - "${PROXY_PUBLISH_HOST:-0.0.0.0}:${PROXY_HTTPS_PORT:-443}:443"
+    environment:
+      VAULT_PUBLIC_HOST: ${VAULT_PUBLIC_HOST:-vault.example.local}
+      MCP_PUBLIC_HOST: ${MCP_PUBLIC_HOST:-mcp.example.local}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    networks:
+      - internal
+      - edge
+    depends_on:
+      zidsvault:
+        condition: service_healthy
+      zidsvault-admin:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
+    mem_limit: 128m
+
+networks:
+  internal:
+    internal: true
+  egress:
+  edge:
+
+volumes:
+  postgres-data:
+  public-tokens:
+  public-state:
+  caddy-data:
+  caddy-config:
+
+# Optional Docker secrets. Create the files locally; never commit them.
+# Point DATABASE_URL_FILE, DATABASE_URL_MIGRATE_FILE and OIDC_CLIENT_SECRET_FILE
+# at /run/secrets/<name> and leave the matching *_URL / OIDC_CLIENT_SECRET empty.
+# secrets:
+#   database_url:
+#     file: ./secrets/database_url
+#   database_url_migrate:
+#     file: ./secrets/database_url_migrate
+#   oidc_client_secret:
+#     file: ./secrets/oidc_client_secret
+

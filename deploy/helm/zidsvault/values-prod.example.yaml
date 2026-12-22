@@ -1,0 +1,59 @@
+# Production overlay. Copy, replace placeholders, and keep secrets out of this file.
+replicaCount: 2
+
+admin:
+  enabled: true
+  replicaCount: 1
+
+config:
+  storageBackend: postgres
+  mcpAllowedHosts: "mcp.example.local"
+  adminPublicUrl: "https://vault.example.local"
+  adminPublicDomain: "vault.example.local"
+  adminAllowedHosts: "vault.example.local"
+  oidcEnabled: "true"
+  oidcIssuer: "https://idp.example.local"
+  oidcAudience: "zidsvault-admin"
+  oidcClientId: "zidsvault-admin"
+  # Distinct from the management audience.
+  oidcMcpAudience: "zidsvault-mcp"
+  oidcJwksUrl: "https://idp.example.local/jwks"
+  oidcRoleClaim: "role"
+  oidcScopeClaim: "scopes"
+
+existingSecret: zidsvault-secrets
+
+migrate:
+  enabled: true
+  hook: true
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # Optional source allowlist. Replace TEST-NET CIDR with your network.
+    # nginx.ingress.kubernetes.io/whitelist-source-range: "192.0.2.0/24"
+  tls:
+    - secretName: zidsvault-vault-tls
+      hosts:
+        - vault.example.local
+    - secretName: zidsvault-mcp-tls
+      hosts:
+        - mcp.example.local
+  hosts:
+    vault: vault.example.local
+    mcp: mcp.example.local
+
+# Replace TEST-NET documentation CIDRs with your Postgres and IdP networks.
+networkPolicy:
+  enabled: true
+  ingressNamespace: ingress-nginx
+  postgresCidrs:
+    - 192.0.2.10/32
+  postgresPort: 5432
+  idpCidrs:
+    - 192.0.2.20/32
+  idpPorts:
+    - 443

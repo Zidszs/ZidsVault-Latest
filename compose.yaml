@@ -1,0 +1,168 @@
+# Standalone compose. Relative binds only (./vault, ./data).
+# Publish hosts default to 127.0.0.1. Override *_PUBLISH_HOST for another interface.
+services:
+  mcp-rag-memory:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: zidsvault-mcp-rag-memory:1.7.0
+    container_name: zidsvault-mcp-rag-memory
+    restart: unless-stopped
+    ports:
+      - "${MCP_PUBLISH_HOST:-127.0.0.1}:${MCP_PUBLISH_PORT:-18091}:8090"
+    volumes:
+      - ./vault:/vault:rw
+      - ./data/write:/data/write:ro
+      - ./data/write-versions:/data/write-versions:rw
+      - ./data/keys:/data/keys:ro
+      - ./data/metrics:/data/metrics:rw
+    environment:
+      RAG_MEMORY_VAULT_DIR: /vault
+      MCP_HOST: "0.0.0.0"
+      MCP_PORT: "8090"
+      MCP_TRANSPORT: "http"
+      MCP_DOMAIN_TOKENS_JSON: ${MCP_DOMAIN_TOKENS_JSON:-}
+      MCP_DOMAIN_TOKENS_FILE: ${MCP_DOMAIN_TOKENS_FILE:-}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_AUTH_TOKEN_FILE: ${MCP_AUTH_TOKEN_FILE:-}
+      MCP_ALLOW_UNAUTHENTICATED: ${MCP_ALLOW_UNAUTHENTICATED:-false}
+      MCP_ALLOW_DEFAULT_ROUTE: ${MCP_ALLOW_DEFAULT_ROUTE:-false}
+      MCP_DEFAULT_DOMAIN: ${MCP_DEFAULT_DOMAIN:-}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*}
+      MCP_WRITE_TOKENS_FILE: /data/write/write-tokens.json
+      MCP_WRITE_KILL_FILE: /data/write/write-kill.json
+      MCP_WRITE_VERSIONS_DIR: /data/write-versions
+      MCP_WRITE_MAX_DAYS: "30"
+      MCP_WRITE_RATE_PER_MIN: "20"
+      MCP_WRITE_MAX_BYTES: "1048576"
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-filesystem}
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_URL_FILE: ${DATABASE_URL_FILE:-}
+      MCP_SCOPE_MAX_DEPTH: ${MCP_SCOPE_MAX_DEPTH:-3}
+      MCP_API_KEYS_FILE: /data/keys/api-keys.json
+      MCP_METRICS_FILE: /data/metrics/mcp-calls.json
+      MCP_KEY_RATE_PER_MIN: ${MCP_KEY_RATE_PER_MIN:-60}
+      MCP_KEY_MAX_CONCURRENCY: ${MCP_KEY_MAX_CONCURRENCY:-8}
+      OIDC_ENABLED: ${OIDC_ENABLED:-false}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      # Required when OIDC is on. Must differ from OIDC_AUDIENCE / OIDC_CLIENT_ID.
+      OIDC_MCP_AUDIENCE: ${OIDC_MCP_AUDIENCE:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      OIDC_ROLE_CLAIM: ${OIDC_ROLE_CLAIM:-role}
+      OIDC_SCOPE_CLAIM: ${OIDC_SCOPE_CLAIM:-scopes}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/readyz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+
+  # Optional. Admin binds 0.0.0.0 in the container, so this profile requires OIDC.
+  # Default `docker compose up` starts MCP only. Loopback no-login uses python admin.py
+  # or the WSL launcher. Enable with: docker compose --profile admin up -d --build
+  zidsvault-admin:
+    profiles: ["admin"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: zidsvault-mcp-rag-memory:1.7.0
+    container_name: zidsvault-admin
+    restart: unless-stopped
+    command: ["python", "admin.py"]
+    ports:
+      - "${ADMIN_PUBLISH_HOST:-127.0.0.1}:${ADMIN_PUBLISH_PORT:-18090}:8091"
+    volumes:
+      - ./vault:/vault:rw
+      - ./data/write:/data/write:rw
+      - ./data/keys:/data/keys:rw
+      - ./data/metrics:/data/metrics:rw
+      - ./mcp-rag-public/data/tokens:/public-tokens:rw
+      - ./mcp-rag-public/data/state:/public-state:rw
+    environment:
+      RAG_MEMORY_VAULT_DIR: /vault
+      ADMIN_HOST: "0.0.0.0"
+      ADMIN_PORT: "8091"
+      ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:-http://127.0.0.1:18090}
+      ADMIN_PUBLIC_DOMAIN: ${ADMIN_PUBLIC_DOMAIN:-}
+      ADMIN_ALLOWED_HOSTS: ${ADMIN_ALLOWED_HOSTS:-}
+      # Admin binds 0.0.0.0 in the container, so OIDC_ENABLED=true is required.
+      # Local no-login management uses WSL/python on 127.0.0.1, not this compose bind.
+      # This service is behind the compose profile "admin" so default up does not crash-loop.
+      ADMIN_INIT_RUNTIME: ${ADMIN_INIT_RUNTIME:-true}
+      MCP_HEALTH_URL: ${MCP_HEALTH_URL:-http://mcp-rag-memory:8090/readyz}
+      MCP_API_KEYS_FILE: /data/keys/api-keys.json
+      MCP_METRICS_FILE: /data/metrics/mcp-calls.json
+      OIDC_ENABLED: ${OIDC_ENABLED:-false}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      OIDC_AUTHORIZE_URL: ${OIDC_AUTHORIZE_URL:-}
+      OIDC_TOKEN_URL: ${OIDC_TOKEN_URL:-}
+      OIDC_ROLE_CLAIM: ${OIDC_ROLE_CLAIM:-role}
+      OIDC_SCOPE_CLAIM: ${OIDC_SCOPE_CLAIM:-scopes}
+      RAG_PUBLIC_HEALTH_URL: ${RAG_PUBLIC_HEALTH_URL:-http://host.docker.internal:18088/healthz}
+      MCP_WRITE_TOKENS_FILE: /data/write/write-tokens.json
+      MCP_WRITE_KILL_FILE: /data/write/write-kill.json
+      GATE_TOKENS_FILE: /public-tokens/public-tokens.json
+      GATE_ALLOWED_FILE: /public-state/allowed.json
+      MCP_DOMAIN_TOKENS_JSON: ${MCP_DOMAIN_TOKENS_JSON:-}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_ALLOW_UNAUTHENTICATED: ${MCP_ALLOW_UNAUTHENTICATED:-false}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-filesystem}
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_URL_FILE: ${DATABASE_URL_FILE:-}
+      MCP_SCOPE_MAX_DEPTH: ${MCP_SCOPE_MAX_DEPTH:-3}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      mcp-rag-memory:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+
+  # Optional local PostgreSQL 16. Does not publish beyond loopback.
+  # docker compose --profile postgres up -d postgres
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:16
+    container_name: zidsvault-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zidsvault}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zidsvault}
+      POSTGRES_DB: ${POSTGRES_DB:-zidsvault}
+    ports:
+      - "127.0.0.1:${POSTGRES_PUBLISH_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zidsvault} -d ${POSTGRES_DB:-zidsvault}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  postgres-data:

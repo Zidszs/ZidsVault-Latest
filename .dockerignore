@@ -1,0 +1,67 @@
+# Version control
+.git/
+.gitignore
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Documentation (keep README.md because pyproject.toml references it)
+*.md
+!README.md
+!vault/*.md
+!vault/Templates/**/*.md
+!vault/Dominios/_template/**/*.md
+
+# Docker files (avoid recursive inclusion)
+Dockerfile*
+compose*.yaml
+docker-compose*.yml
+docker-compose*.yaml
+.dockerignore
+
+# Environment and secrets
+**/.env*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+deploy/compose/certs/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Tests and coverage
+tests/
+.pytest_cache/
+.coverage
+htmlcov/
+coverage/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Vault runtime and non-skeleton scopes. Keep only Dominios/_template.
+vault/.obsidian/
+vault/.trash/
+vault/.lixeira/
+vault/.locks/
+vault/Dominios/*
+!vault/Dominios/_template/
+!vault/Dominios/_template/**
+
+# Dados e backups locais (nunca no contexto de build)
+backup-*/
+deploy/terraform/.terraform/
+deploy/terraform/**/.terraform/

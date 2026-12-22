@@ -1,0 +1,10 @@
+ZidsVault {{ .Chart.AppVersion }} is installed as {{ .Release.Name }}.
+
+The MCP API never runs DDL. Keep migrate.enabled=true or apply zidsvault-migrate before traffic.
+
+Rate and concurrency limits from Lote 3 are in-memory per replica.
+They are not shared across pods. Raising replicaCount multiplies the effective
+per-key budget unless a later shared limiter is added.
+
+Secrets must live in {{ .Values.existingSecret }}. Do not put DSN or tokens in values.yaml.
+OIDC production: OIDC_MCP_AUDIENCE must differ from the management audience. Management is SSO-only.

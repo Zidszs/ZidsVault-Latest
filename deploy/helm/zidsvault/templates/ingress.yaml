@@ -1,0 +1,44 @@
+{{- if .Values.ingress.enabled }}
+{{- if and (not .Values.ingress.tls) (not .Values.ingress.allowInsecure) }}
+{{- fail "ingress.enabled requires ingress.tls unless ingress.allowInsecure=true" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "zidsvault.fullname" . }}
+  labels:
+    {{- include "zidsvault.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.hosts.vault | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "zidsvault.fullname" . }}-admin
+                port:
+                  number: {{ .Values.adminService.port }}
+    - host: {{ .Values.ingress.hosts.mcp | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "zidsvault.fullname" . }}-mcp
+                port:
+                  number: {{ .Values.mcpService.port }}
+{{- end }}
