@@ -6,6 +6,8 @@ Mapa denso do ZidsVault para modelos e agentes de código. Toda afirmação abai
 
 ZidsVault é um servidor MCP multi-escopo sobre um vault Markdown (Obsidian), com gestão local e instância pública somente leitura. Pacote Python `mcp-rag-memory` `1.7.0` (`pyproject.toml`), Python `>=3.11`. Imagem: `python:3.12-slim`. ASGI: Starlette + Uvicorn. MCP: `mcp` 1.x. JWT: PyJWT. Banco: `psycopg` 3.
 
+Plataformas: Linux, WSL ou Docker. A execução nativa no Windows **não é suportada** (`os.O_NOFOLLOW` e `os.O_CLOEXEC` são POSIX).
+
 Dois backends de documento, via `DocumentStore`:
 
 - `filesystem` (padrão): pastas em `vault/Dominios/<escopo>/`.
@@ -143,7 +145,7 @@ Lint CI: `ruff check` nos módulos listados em `.github/workflows/ci.yml`. Suite
 5. **CLIs leem `.env` do cwd** quando o arquivo existe (`db.default_env_file`). Processo já definido vence o arquivo. Ver `tests/test_env_cwd.py`.
 6. **Sem DDL na API.** `migrate.py`, `api_keys.py` e `telemetry.py` documentam isso. `/readyz` Postgres exige migrações aplicadas.
 7. **Papéis SQL distintos em produção:** owner (DDL) vs app (DML). Runtime não usa a URL de migração.
-8. **Escrita.** Store fail-closed se JSON ilegível ou kill inválido. `delete_memory` desligado. Domínio na allowlist pública: escrita na origem recusada. `STORAGE_BACKEND=postgres`: escrita MCP/admin fail-closed até existir store compartilhado (`mcp_local_write_enabled`).
+8. **Escrita.** Store fail-closed se JSON ilegível ou kill inválido. `delete_memory` desligado. Domínio na allowlist pública: escrita na origem recusada. `STORAGE_BACKEND=postgres`: a gestão recusa administrar tokens e kill switch (409, `mcp_local_write_enabled` em `admin.py`) e os manifests de produção não configuram o token de escrita. `server.py` **não** bloqueia por backend: com `MCP_WRITE_TOKENS_FILE` e `MCP_WRITE_KILL_FILE` válidos, a escrita MCP grava em `documents` e versiona em `document_versions`.
 9. **Segredos.** Só hash em disco/banco. Telemetria sem Bearer. `.env`, tokens de runtime e escopos reais fora do git. Imagem Docker copia só o esqueleto do vault (CI verifica vazamento).
 10. **`MCP_READ_ONLY=true`** recusa escrita e, no filesystem, exige vault `:ro`.
 11. **Limites de taxa/concorrência** são em memória **por processo/réplica**; Helm documenta que não são compartilhados entre pods.

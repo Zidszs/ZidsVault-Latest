@@ -1,12 +1,116 @@
 # ZidsVault
 
+**Dê memória aos seus agentes de IA sem entregar a eles todas as suas notas.**
+
+O ZidsVault é um servidor que deixa agentes de IA consultarem, pelo protocolo MCP, notas em Markdown (por exemplo, um vault do Obsidian). As notas são separadas em escopos, e cada credencial só abre os escopos que recebeu. Pense num arquivo com várias gavetas: o agente do projeto recebe a chave da gaveta do projeto, e a do RH continua trancada.
+
+| Antes | Com o ZidsVault |
+| :--- | :--- |
+| Você cola contexto no chat a cada conversa | O agente busca a nota quando precisa |
+| Dar acesso à pasta é dar acesso a tudo | Cada credencial vê só os seus escopos |
+| O agente pode gravar o que quiser | Gravar exige um token de escrita com validade |
+
+## Como funciona na prática
+
+Exemplo com dois escopos fictícios, `demo-projeto` e `demo-rh`, já criados e com o servidor no ar (Linux/WSL). `$TOKEN_A` é o token de leitura de `demo-projeto`, `$CHAVE` é uma chave de API limitada a ele e `$TOKEN_ESCRITA` grava nele.
+
+```bash
+call() {  # rota, credencial, tool, argumentos
+  curl -s -w '\nHTTP %{http_code}\n' "http://127.0.0.1:18091$1" \
+    -H "Authorization: Bearer $2" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$3\",\"arguments\":$4}}"
+}
+```
+
+**1. O agente busca no próprio escopo**
+
+```bash
+call /d/demo-projeto/mcp "$TOKEN_A" search_vault_knowledge '{"query":"rollback","limit":1}'
+```
+
+Texto devolvido em `result.content[0].text`:
+
+```text
+Knowledge search results in Conhecimento/ of scope 'demo-projeto' (top 1):
+1. path: Conhecimento/Guia de deploy.md
+   truncated: false
+   § Rollback (score=5.11)
+   Se o healthcheck falhar, volte para a imagem anterior e registre o incidente.
+   read_memory_path path="Conhecimento/Guia de deploy.md"
+```
+
+**2. O mesmo token não abre outro escopo**
+
+```bash
+call /d/demo-rh/mcp "$TOKEN_A" search_vault_knowledge '{"query":"ferias"}'
+```
+
+```text
+{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"Unauthorized: invalid Bearer token for domain."}}
+HTTP 401
+```
+
+**3. A chave de API também fica presa ao seu grupo**
+
+```bash
+call /mcp "$CHAVE" search_vault_knowledge '{"domain":"demo-rh","query":"ferias"}'
+```
+
+```text
+{"jsonrpc":"2.0","id":1,"error":{"code":-32003,"message":"Forbidden: domain is not authorized for this session."}}
+HTTP 403
+```
+
+Um escopo inexistente recebe a mesma resposta, então a chave não revela o que existe.
+
+**4. Segredo não entra na memória**
+
+```bash
+FAKE="sk-$(printf 'x%.0s' $(seq 32))"   # valor fictício
+call /d/demo-projeto/mcp "$TOKEN_ESCRITA" add_memory "{\"context_id\":\"nota-002\",\"content\":\"chave $FAKE\"}"
+```
+
+```text
+Error: Refused to write content: detected potential raw secret (OpenAI/API secret key (sk-...)). Store only non-secret references or placeholders.
+```
+
+## Por baixo dos panos
+
+Servidor Python (Starlette + Uvicorn) com o SDK `mcp`. Cada escopo é uma pasta em `vault/Dominios/`, com `Contextos/` (memória) e `Conhecimento/` (base de consulta).
+
+```mermaid
+flowchart LR
+    A[Agente de IA] -->|Bearer + JSON-RPC| B["server.py<br/>valida o escopo"]
+    B --> C{Credencial<br/>permite o escopo?}
+    C -->|não| D[401 ou 403]
+    C -->|sim| E[Tool MCP]
+    E --> F["DocumentStore<br/>disco ou Postgres"]
+    E -->|escrita| G["write_auth.py<br/>token e kill switch"]
+    G --> F
+```
+
+**Fluxo de uma requisição**
+- Há duas portas: `/d/{escopo}/mcp`, onde o escopo vem da URL e as tools não aceitam trocá-lo, e `/mcp`, para chave de API ou OIDC, onde cada tool informa `domain`.
+- `server.py` valida o nome do escopo e a credencial antes de executar a tool. Chaves e identidades OIDC têm limite de taxa e concorrência, em memória e por processo.
+- A busca em `Conhecimento/` divide as notas por título. No disco, ordena com BM25 (`storage.py`); no Postgres, usa a busca textual nativa. É busca por palavras, sem embeddings nem banco vetorial.
+
+**Segurança**
+- Sem autenticação configurada, a rota recusa o acesso. Placeholders `REPLACE_WITH_*` impedem a subida.
+- Tokens e chaves são comparados por SHA-256 (`server.py`, `api_keys.py`).
+- Caminhos com `..` e links simbólicos são recusados (`storage.py`).
+- Escrita exige token com validade ou papel OIDC autorizado, e respeita o kill switch (`write_auth.py`). `delete_memory` está desligado.
+- Antes de gravar, o conteúdo passa por um filtro de formatos comuns de segredo (chave privada, `sk-`, GitHub, AWS, Slack). Não é um scanner completo.
+
+**Persistência**
+- Padrão: arquivos Markdown no disco, com escrita atômica e cópia da versão anterior ao alterar uma nota.
+- Opcional: PostgreSQL 16+ com `ltree` e busca textual nativa (`postgres_store.py`, `migrations/`). Os manifests de produção deixam a escrita pelo MCP desligada (ver [Postgres](#postgres)).
+
+**Outras peças:** `admin.py` (tela de gestão), `oidc_auth.py` (SSO), `telemetry.py` (métricas sem token) e `mcp-rag-public/` (instância somente leitura com gate).
+
+Requer Linux, WSL ou Docker.
+
 Mapa para modelos e agentes: [`docs/RAIO-X.md`](docs/RAIO-X.md).
-
-Servidor MCP multi-escopo, instância pública somente leitura e tela de gestão. O vault traz só o esqueleto: índice, protocolo, templates e `Dominios/_template/`. `_template` serve para criar um escopo novo e é sempre recusado nas rotas MCP.
-
-Um escopo é uma pasta em `vault/Dominios/`. O identificador aceita um segmento (`notas`) ou uma hierarquia com ponto (`setor.projeto`). As rotas `/d/{escopo}/mcp` permanecem iguais; o ponto não conflita com `/`. Agentes com chave de API ou OIDC podem usar `POST /mcp` numa única conexão e informar `domain` em cada tool.
-
-Leituras MCP usam o Bearer do escopo. Escritas exigem um token de escrita em `data/write/write-tokens.json`, criado só no runtime. O repositório não versiona esse arquivo. `delete_memory` continua desligado.
 
 A instância pública está em `mcp-rag-public/` (RAG somente leitura + gate). Instruções em `mcp-rag-public/README.md`.
 
@@ -185,6 +289,8 @@ docker compose --profile admin --profile postgres down
 
 ## Sem Docker
 
+A execução nativa no Windows (PowerShell) não é suportada: o código usa `os.O_NOFOLLOW`, que só existe em sistemas POSIX. No Windows, use o [WSL](#teste-local-no-windows-com-wsl) ou o [Docker](#subir-com-docker).
+
 Python 3.11+. No Ubuntu 24.04 mínimo, instale o interpretador, o venv e o pip:
 
 ```bash
@@ -199,16 +305,6 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install .
 cp .env.example .env
-python server.py
-```
-
-PowerShell:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install .
-Copy-Item .env.example .env
 python server.py
 ```
 
@@ -275,17 +371,13 @@ zidsvault-import --vault ./vault
 python server.py
 ```
 
-PowerShell:
+Os escopos usam `ltree` (`setor`, `setor.projeto`). As rotas continuam `/d/{escopo}/mcp`. A busca de conhecimento combina os dicionários `portuguese` e `simple`, com índice GIN, para stemming em português e termos exatos como siglas e códigos.
 
-```powershell
-$env:STORAGE_BACKEND = "postgres"
-$env:DATABASE_URL = "postgresql://zidsvault:REPLACE_WITH_DB_PASSWORD@127.0.0.1:5432/zidsvault"
-zidsvault-migrate
-zidsvault-import --vault .\vault
-python server.py
-```
+Escrita pelo MCP no modo Postgres:
 
-Os escopos usam `ltree` (`setor`, `setor.projeto`). As rotas continuam `/d/{escopo}/mcp`. A busca de conhecimento combina os dicionários `portuguese` e `simple`, com índice GIN, para stemming em português e termos exatos como siglas e códigos. As escritas gravam a versão anterior na tabela `document_versions`.
+- Os manifests de produção (Compose e Helm) não configuram o token de escrita, então o MCP recusa gravar.
+- A tela de gestão não emite tokens nem altera o kill switch nesse modo (responde 409).
+- O servidor MCP em si não bloqueia o backend: com `MCP_WRITE_TOKENS_FILE` e `MCP_WRITE_KILL_FILE` configurados e válidos, ele grava, e cada alteração guarda a versão anterior na tabela `document_versions`. O `compose.yaml` de desenvolvimento já define os dois caminhos; os arquivos precisam ser criados à mão. Os arquivos e o limite de taxa são locais a cada réplica.
 
 Para exportar o banco de volta para Markdown:
 
@@ -293,12 +385,6 @@ Linux / WSL:
 
 ```bash
 zidsvault-export --vault ./vault-export
-```
-
-PowerShell:
-
-```powershell
-zidsvault-export --vault .\vault-export
 ```
 
 A importação e a exportação preservam o identificador do escopo, inclusive o ponto.
@@ -372,13 +458,6 @@ export RAG_MEMORY_VAULT_DIR="$(pwd)/vault"
 python admin.py
 ```
 
-PowerShell:
-
-```powershell
-$env:RAG_MEMORY_VAULT_DIR = (Resolve-Path .\vault).Path
-python admin.py
-```
-
 Abra `http://127.0.0.1:18090`. No Compose de localhost, a gestão só sobe com `--profile admin` e OIDC. Sem IdP, use este comando em loopback.
 
 Para HTTPS em outro domínio:
@@ -396,22 +475,6 @@ export OIDC_ISSUER=https://idp.example.local
 export OIDC_AUDIENCE=zidsvault-admin
 export OIDC_CLIENT_ID=zidsvault-admin
 export OIDC_JWKS_URL=https://idp.example.local/jwks
-python admin.py
-```
-
-PowerShell:
-
-```powershell
-$env:ADMIN_HOST = "0.0.0.0"
-$env:ADMIN_PORT = "18090"
-$env:ADMIN_PUBLIC_URL = "https://vault.example.local"
-$env:ADMIN_PUBLIC_DOMAIN = "vault.example.local"
-$env:ADMIN_ALLOWED_HOSTS = "vault.example.local,127.0.0.1,localhost"
-$env:OIDC_ENABLED = "true"
-$env:OIDC_ISSUER = "https://idp.example.local"
-$env:OIDC_AUDIENCE = "zidsvault-admin"
-$env:OIDC_CLIENT_ID = "zidsvault-admin"
-$env:OIDC_JWKS_URL = "https://idp.example.local/jwks"
 python admin.py
 ```
 
@@ -434,7 +497,7 @@ Arquivos: `deploy/compose/compose.prod.yaml`, `deploy/compose/.env.prod.example`
 6. No primeiro `up`, `zidsvault-roles` aplica `deploy/sql/roles.sql` com as senhas de `.env.prod`. Não precisa de `psql` no host. `zidsvault-migrate` aplica o schema com `DATABASE_URL_MIGRATE` (papel `zidsvault_owner`). `zidsvault-grants` reaplica os GRANT depois da migração. MCP e gestão usam `DATABASE_URL` (papel `zidsvault_app`). Prefira `*_FILE` ou Docker secrets.
 7. MCP e gestão usam a rede `egress` para o IdP. Postgres permanece só na rede `internal`.
 8. O Caddy usa ACME HTTPS, cabeçalhos de segurança, corpo máximo de 2MB e encaminha SSE.
-9. Escrita MCP em produção Postgres permanece fail-closed até existir um armazenamento de escrita compartilhado.
+9. Escrita MCP em produção Postgres fica desligada por configuração (nenhum token de escrita é definido) até existir um armazenamento de escrita compartilhado.
 
 Linux / WSL:
 
@@ -530,28 +593,12 @@ pytest -q
 docker build -t zidsvault-mcp-rag-memory:local .
 ```
 
-PowerShell:
-
-```powershell
-pip install ".[dev]"
-ruff check server.py write_auth.py storage.py admin.py db.py postgres_store.py migrate.py vault_io.py api_keys.py oidc_auth.py telemetry.py scripts/usability_bench.py mcp-rag-public/gate/gate.py tests
-pytest -q
-docker build -t zidsvault-mcp-rag-memory:local .
-```
-
 Os testes de filesystem não exigem banco. Os testes Postgres precisam de `DATABASE_URL` e das migrações aplicadas pelo próprio teste:
 
 Linux / WSL:
 
 ```bash
 export DATABASE_URL='postgresql://zidsvault:REPLACE_WITH_DB_PASSWORD@127.0.0.1:5432/zidsvault'
-pytest -q tests/test_postgres.py tests/test_lote3_postgres.py tests/test_lote5_postgres.py
-```
-
-PowerShell:
-
-```powershell
-$env:DATABASE_URL = "postgresql://zidsvault:REPLACE_WITH_DB_PASSWORD@127.0.0.1:5432/zidsvault"
 pytest -q tests/test_postgres.py tests/test_lote3_postgres.py tests/test_lote5_postgres.py
 ```
 
